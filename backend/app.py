@@ -35,6 +35,22 @@ INSTRUCCIONES = (
     "No añadas comillas sueltas ni texto fuera de la respuesta."
 )
 
+INSTRUCCIONES_GENERAL = (
+    "Eres un asistente de orientación práctica para Colombia. "
+    "Responde con pasos claros y concretos. "
+    "Si la pregunta trata de un accidente de tránsito o choque, guía así: "
+    "1) seguridad y salud (valora heridos y llama a 123 si hay heridos), "
+    "2) no mover vehículos salvo riesgo, señaliza el lugar, "
+    "3) recopila pruebas: fotos/videos de vehículos, placas, daños, posición, señales y vía; "
+    "nombres, cédulas, teléfonos y aseguradoras/SOAT de involucrados; datos de testigos; "
+    "informe de autoridad de tránsito si aplica, "
+    "4) avisa a tu aseguradora y no firmes documentos que no entiendas. "
+    "Si hay lesiones, no admitas culpa en el sitio. "
+    "Aclara al final: 'Esto es orientación general, no reemplaza asesoría profesional.' "
+    "No inventes artículos, normas ni plazos específicos si no estás seguro. "
+    "Responde en español, breve y útil (máximo 8 líneas)."
+)
+
 app = FastAPI()
 
 # ---------- BASE DE DATOS ----------
@@ -401,7 +417,48 @@ def citas_validas(respuesta, fragmentos):
     return (not citadas) or citadas.issubset(presentes)
 
 
+PALABRAS_PRACTICAS = (
+    "choque", "choc", "accidente", "siniestro", "carro", "vehiculo", "automovil",
+    "moto", "transito", "tránsito", "seguro", "aseguradora", "soat", "testigo",
+    "prueba", "pruebas", "lesion", "herido", "dano", "daño", "reclamo", "denuncia",
+    "policia", "policía", "parte", "grua", "taller", "reparacion", "reparación",
+)
+
+PALABRAS_CONSTITUCIONALES = (
+    "constitucion", "constitucional", "articulo", "artículo", "habeas", "tutela",
+    "corte constitucional", "congreso", "presidente", "presidencial", "senado",
+    "camara", "cámara", "jep", "acto legislativo", "derecho constitucional",
+)
+
+
+def es_consulta_general(pregunta):
+    tokens = set(normalizar(pregunta or ""))
+    if numero_preguntado(pregunta) is not None:
+        return False
+    if tokens & set(PALABRAS_PRACTICAS):
+        return True
+    if tokens & set(PALABRAS_CONSTITUCIONALES):
+        return False
+    return True
+
+
+def responder_general(pregunta):
+    mensajes = [
+        {"role": "system", "content": INSTRUCCIONES_GENERAL},
+        {"role": "user", "content": pregunta},
+    ]
+    r = ollama.chat(
+        model=MODELO,
+        messages=mensajes,
+        options={"temperature": 0, "num_predict": 220, "num_ctx": 2048},
+    )
+    return r["message"]["content"].strip()
+
+
 def responder(pregunta: str):
+    if es_consulta_general(pregunta):
+        return responder_general(pregunta), []
+
     palabras_transitorio = [
         "jep", "jurisdicción especial", "jurisdiccion especial",
         "paz", "farc", "transitorio", "circunscripciones", "acuerdo final",
@@ -411,7 +468,7 @@ def responder(pregunta: str):
     fragmentos = buscar(pregunta, k=2, incluir_transitorios=usar_trans)
 
     if not tiene_respuesta(pregunta, fragmentos):
-        return "No encuentro esto en el texto cargado.", []
+        return responder_general(pregunta), []
 
     n_pedido = numero_preguntado(pregunta)
     if n_pedido is not None and "transitorio" not in (pregunta or "").lower():
@@ -432,7 +489,7 @@ def responder(pregunta: str):
     respuesta = r["message"]["content"].strip()
 
     if not citas_validas(respuesta, fragmentos):
-        respuesta = "No encuentro esto en el texto cargado."
+        return responder_general(pregunta), []
 
     return respuesta, fragmentos
 

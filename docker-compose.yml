@@ -22,25 +22,35 @@ services:
     ports:
       - "11434:11434"
 
-  ollama-pull:
-    image: ollama/ollama:latest
+  model:
+    image: curlimages/curl:8.10.1
     depends_on:
       - ollama
-    environment:
-      OLLAMA_HOST: http://ollama:11434
     entrypoint:
       - /bin/sh
       - -c
       - |
-        until ollama list >/dev/null 2>&1; do echo "Esperando a Ollama..."; sleep 3; done
-        ollama pull qwen2.5:1.5b-instruct
-    restart: "no"
+        until curl -fsS http://ollama:11434/api/tags >/dev/null 2>&1; do
+          echo "Esperando a Ollama..."
+          sleep 3
+        done
+        echo "Descargando qwen2.5:1.5b-instruct..."
+        until curl -fsS -X POST http://ollama:11434/api/pull \
+          -H "Content-Type: application/json" \
+          -d '{"name":"qwen2.5:1.5b-instruct","stream":false}'; do
+          echo "Reintentando descarga del modelo..."
+          sleep 5
+        done
+        echo "Modelo listo"
+    restart: on-failure
 
   app:
     build: .
     depends_on:
       db:
         condition: service_healthy
+      model:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql://rag:rag@db:5432/rag
       OLLAMA_HOST: http://ollama:11434
